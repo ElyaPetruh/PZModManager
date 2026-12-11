@@ -710,7 +710,7 @@ function modal(title, body, okText = "Confirmar", cancelText = "Cancelar", dange
     box.innerHTML = `<div class="modalbg"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><h3 id="modalTitle">${esc(title)}</h3><div class="mb">${body}</div>
       <div class="mf">${cancelText ? `<button class="btn" data-m="0">${esc(cancelText)}</button>` : ""}
       <button class="btn ${danger ? "" : "primary"}" data-m="1">${esc(okText)}</button></div></div></div>`;
-    const close = ok => { document.removeEventListener("keydown", key, true); box.innerHTML = ""; before?.focus?.(); res(ok); };
+    const close = ok => { document.removeEventListener("keydown", key, true); box.innerHTML = ""; before?.focus?.({preventScroll: true}); res(ok); };
     const key = e => {
       if (e.key === "Escape") { e.preventDefault(); close(false); return; }
       if (e.key !== "Tab") return;
@@ -1061,6 +1061,52 @@ async function saveProfile() {
 }
 
 /* ---------- ativar / desativar ---------- */
+// Enable all installed unique Mod IDs, regardless of the current search/filter.
+async function enableAll() {
+  const profile = P.key;
+  const ids = [...I.modsById.keys()];
+  const added = ids.filter(id => !P.active.includes(id));
+  if (!added.length) return;
+  const ok = await modal(L("Ativar todos", "Enable all"),
+    L("Ativar " + added.length + ' mods instalados em "' + esc(profLabel()) + '"? Isso pode incluir variantes incompatíveis, mods obsoletos ou de outra versão. Verifique os problemas antes de jogar.',
+      "Enable " + added.length + ' installed mods in "' + esc(profLabel()) + '"? This may include incompatible variants, obsolete mods or mods for another game version. Review the issues before playing.'),
+    L("Ativar todos", "Enable all"), L("Cancelar", "Cancel"));
+  if (!ok || P.key !== profile) return;
+  P.active = computeOrder([...P.active, ...ids]);
+  scheduleSave(); render();
+}
+
+// Keep the last pre-disable list, independently for every profile.
+const lastDisabledKey = () => "lastDisabled." + P.key;
+function lastDisabled() {
+  const value = store.get(lastDisabledKey(), []);
+  return Array.isArray(value) ? value.filter(id => typeof id === "string" && id.length) : [];
+}
+async function disableAllWithSnapshot() {
+  const profile = P.key;
+  if (!P.active.length) return;
+  const ok = await modal("Desativar todos", "Desativar os " + P.active.length + ' mods de "' + esc(profLabel()) + '"?', "Desativar", "Cancelar", true);
+  if (!ok || P.key !== profile || !P.active.length) return;
+  const snapshot = [...P.active];
+  store.set(lastDisabledKey(), snapshot);
+  if (JSON.stringify(lastDisabled()) !== JSON.stringify(snapshot)) {
+    toast(L("Não foi possível guardar a lista anterior. Nenhum mod foi desativado.",
+      "Could not save the previous list. No mods were disabled."), "err", 7000);
+    return;
+  }
+  P.active = []; scheduleSave(); render();
+}
+async function restoreLastDisabled() {
+  const profile = P.key, ids = lastDisabled();
+  if (!ids.length) return;
+  const ok = await modal(L("Restaurar lista anterior", "Restore previous list"),
+    L('Substituir a lista atual de "' + esc(profLabel()) + '" pelos ' + ids.length + " mods anteriores a Desativar todos?",
+      'Replace the current list in "' + esc(profLabel()) + '" with the ' + ids.length + " mods from before Disable all?"),
+    L("Restaurar", "Restore"), L("Cancelar", "Cancel"));
+  if (!ok || P.key !== profile) return;
+  P.active = [...ids]; scheduleSave(); render();
+}
+
 async function setActive(id, on, quiet = false) {
   const act = new Set(P.active);
   if (on) {
@@ -1438,9 +1484,9 @@ document.addEventListener("click", async e => {
     }
     case "recRefresh": return loadRec(true);
     case "editSrv": await switchProfile(v); return setView("mods");
-    case "disableAll":
-      if (await modal("Desativar todos", `Desativar os ${P.active.length} mods de "${esc(profLabel())}"?`, "Desativar", "Cancelar", true)) { P.active = []; scheduleSave(); render(); }
-      return;
+    case "enableAll": return enableAll();
+    case "restoreLastDisabled": return restoreLastDisabled();
+    case "disableAll": return disableAllWithSnapshot();
   }
 });
 document.addEventListener("change", async e => {
@@ -1468,8 +1514,9 @@ function render() {
   const c = $("#content");
   const st = c.scrollTop;
   c.innerHTML = view === "dash" ? viewDash() : view === "mods" ? viewMods() : view === "rec" ? viewRec() : view === "map" ? viewMap() : viewSrv();
-  c.scrollTop = st;
   if (view === "mods") renderList();
+  // Restore after the list exists, otherwise the browser clamps scrollTop.
+  c.scrollTop = st;
   if (view === "map" && cfFocus) { document.getElementById("cf-" + cfFocus)?.scrollIntoView({block: "center", behavior: "smooth"}); cfFocus = null; }
   renderQueue();
   if (zbBusy) document.querySelectorAll('[data-a="zb"],[data-a="setup"],[data-a="zbInstall"]').forEach(b => {
@@ -1626,7 +1673,9 @@ function viewMods() {
     </div>
     <span style="flex:1"></span>
     ${others.length ? `<select id="copyFrom" style="min-width:0"><option value="">Copiar lista de…</option>${others.map(p => `<option value="${esc(p.key)}">${esc(p.label)}</option>`).join("")}</select>` : ""}
-    ${P.active.length ? `<button class="btn ghost sm" data-a="disableAll">Desativar todos</button>` : ""}
+    ${lastDisabled().length ? `<button class="btn sm" data-a="restoreLastDisabled">${L("Restaurar lista anterior", "Restore previous list")}</button>` : ""}
+    <button class="btn ok sm" data-a="enableAll" ${n.off ? "" : "disabled"}>${L("Ativar todos", "Enable all")}</button>
+    <button class="btn ghost sm" data-a="disableAll" ${P.active.length ? "" : "disabled"}>Desativar todos</button>
   </div>
   <div class="list" id="list"></div>`;
 }
