@@ -1471,7 +1471,7 @@ async function saveProfile() {
     dirty = false;
     P.exists = true;
     $("#savechip").className = "savechip ok"; $("#savechip").textContent = "✓ Salvo";
-    setTimeout(() => { if ($("#savechip").textContent === "✓ Salvo") $("#savechip").textContent = ""; }, 2500);
+    setTimeout(() => { if (!dirty && $("#savechip").classList.contains("ok")) $("#savechip").textContent = ""; }, 2500);
     if (S.env.gameRunning) toast("O jogo está aberto: as mudanças valem quando você reiniciar o jogo (ou recarregar o save).", "warn", 6000);
   } catch (e) {
     $("#savechip").textContent = "";
